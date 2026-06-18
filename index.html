@@ -32,7 +32,6 @@
             box-shadow: 0 0 20px rgba(0,0,0,0.8);
             cursor: pointer;
             display: block;
-            /* Crisp pixel rendering for scaled canvas */
             image-rendering: -webkit-optimize-contrast;
             image-rendering: pixelated;
             image-rendering: auto;
@@ -201,7 +200,8 @@ const TEXTS = {
             phaseClear: '페이즈 종료 (Phase Clear!)',
             guideTimer: '(쉐어/산개 + 가속도 만료까지: {seconds}초)',
             eyeTimer: '(마안{wave} [{action}] 발동까지: {seconds}초)',
-            thunderCasting: '(중앙 보스 썬더가 캐스팅 중... [{effect}])'
+            thunderCasting: '(중앙 보스 썬더가 캐스팅 중... [{effect}])',
+            correctPos: '정해위치'
         },
         action: {
             share: '쉐어', spread: '산개', look: '보기', hide: '안보기',
@@ -251,7 +251,8 @@ const TEXTS = {
             phaseClear: 'フェーズ終了 (Phase Clear!)',
             guideTimer: '(集合/散開 + 加速度爆弾終了まで: {seconds}秒)',
             eyeTimer: '(叫声{wave} [{action}] 発動まで: {seconds}秒)',
-            thunderCasting: '(中央ボス サンダガ詠唱中... [{effect}])'
+            thunderCasting: '(中央ボス サンダガ詠唱中... [{effect}])',
+            correctPos: '正解位置'
         },
         action: {
             share: '頭割り', spread: '散開', look: '見る', hide: '見ない',
@@ -370,7 +371,6 @@ function deathMessage(key, vars = {}) {
 }
 
 function isButtonHit(button, mouseX, mouseY) {
-    // button coords are in canvas-space (800x800), mouseX/Y are already in canvas-space
     return mouseX >= button.x && mouseX <= button.x + button.width &&
         mouseY >= button.y && mouseY <= button.y + button.height;
 }
@@ -378,6 +378,116 @@ function isButtonHit(button, mouseX, mouseY) {
 const retryButton = { x: 320, y: 380, width: 160, height: 50 };
 const toggleButton = { x: 30, y: 695, width: 120, height: 35 };
 const resetButton  = { x: 30, y: 740, width: 120, height: 35 };
+
+// ── 正解位置表示用の状態 ─────────────────────────────────────────────────────
+// type: 'stack_wave1' | 'spread_wave1' | 'stack_wave2' | 'spread_wave2'
+let correctPositionHint = null;
+
+/**
+ * 1回目集合/散開の正解位置を計算する。
+ * wave3BossB の角度（フィールド外周ボスの角度）を基準（0度）とし、
+ * 集合: ボス方向(0°) と 反対(180°)
+ * 散開: ボス方向から 45°/135°/225°/315° の4箇所
+ */
+function buildWave1CorrectPositions(mode) {
+    const markerRadius = 40;
+    const posRadius = bossRadius + markerRadius; // 25 + 40 = 65
+    // wave3BossB が出現していなければフォールバックとして A マーク方向(-90°)を使う
+    const baseAngleDeg = wave3BossB && wave3BossB.angle !== undefined
+        ? wave3BossB.angle * 180 / Math.PI
+        : -90;
+
+    const positions = [];
+    if (mode === 'STACK') {
+        // 集合: 0° と 180°
+        [0, 180].forEach(offset => {
+            const angleDeg = baseAngleDeg + offset;
+            const angleRad = angleDeg * Math.PI / 180;
+            positions.push({
+                x: mapCenter.x + Math.cos(angleRad) * posRadius,
+                y: mapCenter.y + Math.sin(angleRad) * posRadius,
+                label: '●'
+            });
+        });
+    } else {
+        // 散開: 45° / 135° / 225° / 315°
+        [45, 135, 225, 315].forEach(offset => {
+            const angleDeg = baseAngleDeg + offset;
+            const angleRad = angleDeg * Math.PI / 180;
+            positions.push({
+                x: mapCenter.x + Math.cos(angleRad) * posRadius,
+                y: mapCenter.y + Math.sin(angleRad) * posRadius,
+                label: '●'
+            });
+        });
+    }
+    return positions;
+}
+
+/**
+ * 2回目集合/散開の正解位置を計算する。
+ * A マーク基準（-90°）で
+ * 集合: A(0°) と C(180°)  → フィールド上: 12時/6時
+ * 散開: B(90°) と D(270°) → フィールド上: 3時/9時
+ * ※buildPartyFormation の STACK/SPREAD スロットと対応させる
+ */
+function buildWave2CorrectPositions(mode) {
+    const markerRadius = 40;
+    const posRadius = bossRadius + markerRadius; // 25 + 40 = 65
+    // A = 上(12時) = -90°、C = 下(6時) = 90°
+    // B = 右(3時) = 0°、D = 左(9時) = 180°
+    const positions = [];
+    if (mode === 'STACK') {
+        // 集合: 12時(A) と 6時(C)
+        [-90, 90].forEach(angleDeg => {
+            const angleRad = angleDeg * Math.PI / 180;
+            positions.push({
+                x: mapCenter.x + Math.cos(angleRad) * posRadius,
+                y: mapCenter.y + Math.sin(angleRad) * posRadius,
+                label: angleDeg === -90 ? 'A' : 'C'
+            });
+        });
+    } else {
+        // 散開: 3時(B) と 9時(D)
+        [0, 180].forEach(angleDeg => {
+            const angleRad = angleDeg * Math.PI / 180;
+            positions.push({
+                x: mapCenter.x + Math.cos(angleRad) * posRadius,
+                y: mapCenter.y + Math.sin(angleRad) * posRadius,
+                label: angleDeg === 0 ? 'B' : 'D'
+            });
+        });
+    }
+    return positions;
+}
+
+/**
+ * 死亡時に正解位置ヒントを設定する
+ * deathKeys: 正解位置を表示すべき死亡キーの一覧
+ */
+function setCorrectPositionHintForDeath(deathKey, mode) {
+    // deathKey に対応する wave と mode を決定
+    const wave1Keys = ['spreadFail', 'shareFail', 'shareCrush', 'supportStack', 'supportCrush'];
+    // 2回目の集合/散開は finalPhaseTimeline t=74 で executeEnvironmentCheck が呼ばれる
+    // その呼び出し側で wave 情報を付与して区別する
+    if (wave1Keys.includes(deathKey)) {
+        correctPositionHint = {
+            wave: 1,
+            mode: mode,
+            positions: buildWave1CorrectPositions(mode)
+        };
+    }
+}
+
+function setCorrectPositionHintWave2(mode) {
+    correctPositionHint = {
+        wave: 2,
+        mode: mode,
+        positions: buildWave2CorrectPositions(mode)
+    };
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 
 function checkFinalMemorySafety() {
     if (player.isDead) return;
@@ -420,7 +530,7 @@ function checkFinalMemorySafety() {
 const mapRadius = 300;
 
 const player = {
-    x: 400, y: 550, radius: 12, speed: 0.8, color: '#00ffcc',
+    x: 400, y: 550, radius: 12, speed: 3, color: '#00ffcc',
     isDead: false, facingX: 0, facingY: -1, facingCardinal: 'N', moveTarget: null
 };
 
@@ -750,7 +860,8 @@ function executeSingleEyeCheck(eyeObj) {
     activeDebuffs.forEach(d => { if (d.type === "EYE" && d.initialDuration === eyeObj.initialDuration) d.processed = true; });
 }
 
-function executeEnvironmentCheck(targetAbsoluteTime) {
+// executeEnvironmentCheck に wave 番号を渡して正解位置ヒントを判定できるよう拡張
+function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
     if (player.isDead) return;
     let waterDebuff  = activeDebuffs.find(d => d.type === "WATER"  && d.timeLeft <= 2 && !d.processed);
     let thunderDebuff= activeDebuffs.find(d => d.type === "THUNDER" && d.timeLeft <= 2 && !d.processed);
@@ -768,9 +879,18 @@ function executeEnvironmentCheck(targetAbsoluteTime) {
     }
 
     if (isNoEnvBuff) {
-        if (!pointNearSlots(player, stackSlots)) { deathMessage('supportStack'); return; }
-        else if (pointNearSlots(player, spreadSlots)) { deathMessage('supportCrush'); return; }
-        else explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#4ec9b0', alpha:1 });
+        if (!pointNearSlots(player, stackSlots)) {
+            // 正解位置ヒント: 集合（wave1/wave2 で基準が異なる）
+            if (waveNum === 1) setCorrectPositionHintForDeath('supportStack', 'STACK');
+            else setCorrectPositionHintWave2('STACK');
+            deathMessage('supportStack'); return;
+        } else if (pointNearSlots(player, spreadSlots)) {
+            if (waveNum === 1) setCorrectPositionHintForDeath('supportCrush', 'STACK');
+            else setCorrectPositionHintWave2('STACK');
+            deathMessage('supportCrush'); return;
+        } else {
+            explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#4ec9b0', alpha:1 });
+        }
     } else {
         let activeDebuff = waterDebuff || thunderDebuff;
         let isEnvTruth = (activeDebuff.rule === "진실");
@@ -779,13 +899,29 @@ function executeEnvironmentCheck(targetAbsoluteTime) {
         else if (hasThunder) finalGimmickResult = isEnvTruth ? "SPREAD" : "SHARE";
 
         if (finalGimmickResult === "SPREAD") {
-            if (!pointNearSlots(player, spreadSlots)) deathMessage('spreadFail');
-            else if (pointNearSlots(player, stackSlots)) deathMessage('supportCrush');
-            else explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#ff9f1c', alpha:1 });
+            if (!pointNearSlots(player, spreadSlots)) {
+                if (waveNum === 1) setCorrectPositionHintForDeath('spreadFail', 'SPREAD');
+                else setCorrectPositionHintWave2('SPREAD');
+                deathMessage('spreadFail');
+            } else if (pointNearSlots(player, stackSlots)) {
+                if (waveNum === 1) setCorrectPositionHintForDeath('shareCrush', 'SPREAD');
+                else setCorrectPositionHintWave2('SPREAD');
+                deathMessage('supportCrush');
+            } else {
+                explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#ff9f1c', alpha:1 });
+            }
         } else if (finalGimmickResult === "SHARE") {
-            if (!pointNearSlots(player, stackSlots)) deathMessage('shareFail');
-            else if (pointNearSlots(player, spreadSlots)) deathMessage('shareCrush');
-            else explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#00b4d8', alpha:1 });
+            if (!pointNearSlots(player, stackSlots)) {
+                if (waveNum === 1) setCorrectPositionHintForDeath('shareFail', 'STACK');
+                else setCorrectPositionHintWave2('STACK');
+                deathMessage('shareFail');
+            } else if (pointNearSlots(player, spreadSlots)) {
+                if (waveNum === 1) setCorrectPositionHintForDeath('shareCrush', 'STACK');
+                else setCorrectPositionHintWave2('STACK');
+                deathMessage('shareCrush');
+            } else {
+                explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#00b4d8', alpha:1 });
+            }
         }
     }
     activeDebuffs.forEach(d => { if ((d.type === "WATER" || d.type === "THUNDER" || d.type === "BOMB") && d.timeLeft <= 2) d.processed = true; });
@@ -892,6 +1028,7 @@ function resetGame() {
     finalPhaseTimeline.forEach(evt => evt.triggered = false);
     globalEnvPattern = Math.random() < 0.5 ? "WATER_FIRST" : "THUNDER_FIRST";
     currentWaveTruthStatus = "";
+    correctPositionHint = null;
     bosses.forEach(b => { b.startTime=null; b.progress=0; b.isCasting=false; b.castCompleteTime=null; b.currentEffect=''; b.castName=''; });
     randomizeGimmick();
     bosses[0].startTime = globalStartTime; bosses[0].isCasting = true;
@@ -899,8 +1036,6 @@ function resetGame() {
     bosses[2].startTime = globalStartTime; bosses[2].isCasting = true;
 }
 
-// ── Mouse / touch input ──────────────────────────────────────────────────────
-// Convert a client-space event coordinate to canvas-space (always 800×800)
 function clientToCanvas(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     return {
@@ -926,7 +1061,6 @@ canvas.addEventListener('click', function(e) {
     }
 });
 
-// ── Touch drag support ───────────────────────────────────────────────────────
 let touchDragging = false;
 canvas.addEventListener('touchstart', function(e) {
     e.preventDefault();
@@ -950,7 +1084,6 @@ canvas.addEventListener('touchmove', function(e) {
 canvas.addEventListener('touchend', function(e) {
     e.preventDefault();
     touchDragging = false;
-    // Check button taps
     if (e.changedTouches.length === 0) return;
     const touch = e.changedTouches[0];
     const { x: mouseX, y: mouseY } = clientToCanvas(touch.clientX, touch.clientY);
@@ -1139,6 +1272,101 @@ function drawFinalMemoryAoE() {
     drawBlizzagaAoELayer(finalMemoryState.blizzardPattern, 0.15);
 }
 
+/**
+ * 死亡後に正解位置マーカーをフィールド上に描画する
+ */
+function drawCorrectPositionHint() {
+    if (!correctPositionHint || !isGameOver) return;
+    const { mode, positions, wave } = correctPositionHint;
+    const isStack = mode === 'STACK';
+    // 集合 = 緑系、散開 = オレンジ系
+    const fillColor   = isStack ? 'rgba(78, 201, 176, 0.35)' : 'rgba(247, 127, 0, 0.35)';
+    const strokeColor = isStack ? '#4ec9b0' : '#f77f00';
+    const labelColor  = isStack ? '#4ec9b0' : '#f77f00';
+    const markerRadius = 40;
+
+    ctx.save();
+    // フィールドの円でクリップ
+    ctx.beginPath();
+    ctx.arc(mapCenter.x, mapCenter.y, mapRadius, 0, Math.PI * 2);
+    ctx.clip();
+
+    positions.forEach(pos => {
+        // 塗りつぶし円
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, markerRadius, 0, Math.PI * 2);
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+
+        // 枠線（点滅させない: 常時表示）
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, markerRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // 外側の大きい点線円
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, markerRadius + 8, 0, Math.PI * 2);
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+    });
+
+    // wave1 の場合、基準ボスから正解位置へ線を引いて分かりやすくする
+    if (wave === 1 && wave3BossB && wave3BossB.x !== 0) {
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 6]);
+        ctx.globalAlpha = 0.4;
+        positions.forEach(pos => {
+            ctx.beginPath();
+            ctx.moveTo(wave3BossB.x, wave3BossB.y);
+            ctx.lineTo(pos.x, pos.y);
+            ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+
+    // ラベルテキスト（クリップ外で描画）
+    ctx.save();
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    positions.forEach(pos => {
+        // ウェイマーク名がある場合は表示（wave2 の A/B/C/D）
+        if (pos.label && pos.label !== '●') {
+            ctx.fillStyle = '#000';
+            ctx.font = 'bold 13px sans-serif';
+            ctx.fillText(pos.label, pos.x + 0.5, pos.y + 1);
+            ctx.fillStyle = labelColor;
+            ctx.fillText(pos.label, pos.x, pos.y);
+        }
+    });
+    ctx.restore();
+
+    // 凡例テキスト（右下）
+    ctx.save();
+    const legendX = mapCenter.x + mapRadius - 10;
+    const legendY = mapCenter.y + mapRadius - 15;
+    const legendText = t('ui.correctPos') + ': ' + (isStack ? t('action.share') : t('action.spread'));
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
+    ctx.strokeText(legendText, legendX, legendY);
+    ctx.fillStyle = strokeColor;
+    ctx.fillText(legendText, legendX, legendY);
+    ctx.restore();
+}
+
 function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -1199,9 +1427,6 @@ function draw() {
         });
         if (currentWave === 3) drawWave3SplitAoE();
     }
-
-    // const formationMode = getActiveFormationMode();
-    // if (formationMode) drawPartyGhosts();
 
     explosionVisuals.forEach(vis => {
         ctx.save(); ctx.beginPath(); ctx.arc(vis.x, vis.y, vis.radius, 0, Math.PI * 2);
@@ -1283,6 +1508,9 @@ function draw() {
         ctx.strokeStyle = '#fff'; ctx.strokeRect(barX, barY, barW, barH);
     }
 
+    // ── 死亡時 正解位置ヒント描画 ──────────────────────────────────────────
+    drawCorrectPositionHint();
+
     if (!player.isDead) {
         if (player.moveTarget) {
             ctx.save();
@@ -1353,14 +1581,12 @@ function draw() {
         ctx.fillText(t('ui.reset'), resetButton.x + resetButton.width/2, resetButton.y + 22);
     }
 
-    // ── デバフアイコン表示（右端から左へ並べる・はみ出し防止）──────────────
     if (isGameStarted) {
         let visibleDebuffs = activeDebuffs.filter(d => !d.processed);
         if (visibleDebuffs.length > 0) {
             const iconSize = 28;
             const gap      = 60;
-            // 右端の余白を確保しながら右→左方向に並べる
-            const rightEdge = canvas.width - 14;   // 右端から 14px 内側
+            const rightEdge = canvas.width - 14;
             const startYRow1 = 60;
             const startYRow2 = 122;
 
@@ -1370,7 +1596,6 @@ function draw() {
             visibleDebuffs.forEach(debuff => {
                 let isRow2 = (debuff.row === 2);
                 let count  = isRow2 ? row2Count : row1Count;
-                // 右端から左方向にずらす
                 let currentX = rightEdge - iconSize - (count * gap);
                 let currentY = isRow2 ? startYRow2 : startYRow1;
 
@@ -1540,7 +1765,7 @@ function update() {
             finalPhaseTimeline.forEach(evt => {
                 if (!evt.triggered && elapsedSec >= evt.t) {
                     evt.triggered = true;
-                    if (evt.t === 51) executeEnvironmentCheck(51);
+                    if (evt.t === 51) executeEnvironmentCheck(51, 1);
                     else if (evt.t === 53) {
                         thunderga_Gimmick.isCasting = true; thunderga_Gimmick.startTime = Date.now();
                         thunderga_Gimmick.progress = 0; thunderga_Gimmick.effect = effectTypes[Math.floor(Math.random()*2)];
@@ -1559,7 +1784,7 @@ function update() {
                         blizzaga_Gimmick.judged = false; blizzaga_Gimmick.showAoE = false;
                         pastBlizzagaTruth = blizzaga_Gimmick.effect;
                     }
-                    else if (evt.t === 74) executeEnvironmentCheck(74);
+                    else if (evt.t === 74) executeEnvironmentCheck(74, 2);
                     else if (evt.t === 79) {
                         let targetEye = backgroundEyes.find(e => e.wave === 2 && !e.processed);
                         if (targetEye) executeSingleEyeCheck(targetEye);
