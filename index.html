@@ -391,53 +391,42 @@ let correctPositionHints = [];
  * 散開: ボス方向から 45°/135°/225°/315° の4箇所
  */
 function buildWave1CorrectPositions(mode) {
-    // waymarkOffset = mapRadius - 96 = 204
-    const axialR = mapRadius - 96;          // ABCD マーカー中心までの距離
-    const diagR  = axialR;      // 1234マーカーもABCDと同距離(斜め方向に204px)
+    const stackR = 85;  // 集合: ボス外周(25)+円半径(60)
+    const spreadR = 204; // 散開: マーカー中心
     const baseAngleDeg = wave3BossB && wave3BossB.angle !== undefined
         ? wave3BossB.angle * 180 / Math.PI
         : -90;
 
     const positions = [];
     if (mode === 'STACK') {
-        // 集合: ボス方向(0°) と 反対(180°) → ABCDライン上のマーカー中心
         [0, 180].forEach(offset => {
             const angleDeg = baseAngleDeg + offset;
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({ x: mapCenter.x + Math.cos(angleRad) * axialR, y: mapCenter.y + Math.sin(angleRad) * axialR, label: '●' });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * stackR, y: mapCenter.y + Math.sin(angleRad) * stackR, label: '●' });
         });
     } else {
-        // 散開: ボス方向から±45°/±135° → 1234マーカー中心
         [-45, 45, 135, -135].forEach(offset => {
             const angleDeg = baseAngleDeg + offset;
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({ x: mapCenter.x + Math.cos(angleRad) * diagR, y: mapCenter.y + Math.sin(angleRad) * diagR, label: '●' });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * spreadR, y: mapCenter.y + Math.sin(angleRad) * spreadR, label: '●' });
         });
     }
     return positions;
 }
 
-/**
- * 2回目集合/散開の正解位置を計算する。
- * A マーク基準（-90°）で
- * 集合: A(0°) と C(180°)  → フィールド上: 12時/6時
- * 散開: B(90°) と D(270°) → フィールド上: 3時/9時
- * ※buildPartyFormation の STACK/SPREAD スロットと対応させる
- */
 function buildWave2CorrectPositions(mode) {
-    const axialR = mapRadius - 96; // ABCD マーカー中心までの距離
+    const stackR = 85;
+    const spreadR = 204;
     const positions = [];
     if (mode === 'STACK') {
-        // 集合: A(-90°=12時) と C(90°=6時)
         [-90, 90].forEach(angleDeg => {
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({ x: mapCenter.x + Math.cos(angleRad) * axialR, y: mapCenter.y + Math.sin(angleRad) * axialR, label: angleDeg === -90 ? 'A' : 'C' });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * stackR, y: mapCenter.y + Math.sin(angleRad) * stackR, label: angleDeg === -90 ? 'A' : 'C' });
         });
     } else {
-        // 散開: B(0°=3時) と D(180°=9時)
         [0, 180].forEach(angleDeg => {
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({ x: mapCenter.x + Math.cos(angleRad) * axialR, y: mapCenter.y + Math.sin(angleRad) * axialR, label: angleDeg === 0 ? 'B' : 'D' });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * spreadR, y: mapCenter.y + Math.sin(angleRad) * spreadR, label: angleDeg === 0 ? 'B' : 'D' });
         });
     }
     return positions;
@@ -655,26 +644,26 @@ function offsetPoint(point, dx, dy) { return { x: point.x + dx, y: point.y + dy 
 
 // baseAngleDeg: wave1はwave3BossB基準の角度(度)、wave2はデフォルト(-90°=12時)
 function buildPartyFormation(mode, baseAngleDeg = -90) {
-    const axialR = mapRadius - 96;
+    const stackR = 85;
+    const spreadR = 204;
     const supportColor = '#6dd6ff';
     const dpsColor = '#d18bff';
     const stackOffsets = [[-12,-12],[12,-12],[-12,12],[12,12]];
     const pairOffsets = [[-10,0],[10,0]];
 
     if (mode === 'STACK') {
-        const topAnchor    = pointOnRing(baseAngleDeg,       axialR);
-        const bottomAnchor = pointOnRing(baseAngleDeg + 180, axialR);
+        const topAnchor    = pointOnRing(baseAngleDeg,       stackR);
+        const bottomAnchor = pointOnRing(baseAngleDeg + 180, stackR);
         return [
             ...stackOffsets.map((offset, idx) => ({ id:`stack-top-${idx+1}`, label:`${idx+1}`, color:supportColor, x:offsetPoint(topAnchor,offset[0],offset[1]).x, y:offsetPoint(topAnchor,offset[0],offset[1]).y })),
             ...stackOffsets.map((offset, idx) => ({ id:`stack-bottom-${idx+5}`, label:`${idx+5}`, color:dpsColor, x:offsetPoint(bottomAnchor,offset[0],offset[1]).x, y:offsetPoint(bottomAnchor,offset[0],offset[1]).y }))
         ];
     }
 
-    const diagR  = axialR;      // 1234マーカーもABCDと同距離
-    const ul = pointOnRing(baseAngleDeg - 45,  diagR);
-    const ur = pointOnRing(baseAngleDeg + 45,  diagR);
-    const ll = pointOnRing(baseAngleDeg + 135, diagR);
-    const lr = pointOnRing(baseAngleDeg - 135, diagR);
+    const ul = pointOnRing(baseAngleDeg - 45,  spreadR);
+    const ur = pointOnRing(baseAngleDeg + 45,  spreadR);
+    const ll = pointOnRing(baseAngleDeg + 135, spreadR);
+    const lr = pointOnRing(baseAngleDeg - 135, spreadR);
     return [
         ...pairOffsets.map((o,i) => ({ id:`sl${i}`, label:`${i+1}`, color:supportColor, x:offsetPoint(ul,o[0],o[1]).x, y:offsetPoint(ul,o[0],o[1]).y })),
         ...pairOffsets.map((o,i) => ({ id:`sr${i}`, label:`${i+3}`, color:supportColor, x:offsetPoint(ur,o[0],o[1]).x, y:offsetPoint(ur,o[0],o[1]).y })),
@@ -857,10 +846,10 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
     let thunderDebuff= activeDebuffs.find(d => d.type === "THUNDER" && d.timeLeft <= 2 && !d.processed);
     let bombDebuff   = activeDebuffs.find(d => d.type === "BOMB"   && d.timeLeft <= 2 && !d.processed);
     const bossDeg = (waveNum === 1 && wave3BossB && wave3BossB.x !== 0) ? wave3BossB.angle * 180 / Math.PI : -90;
-    const axialR2 = mapRadius - 96;
+    const spreadR2 = 204;
     const stackSlots  = buildPartyFormation('STACK', bossDeg);
     const spreadSlots = (waveNum === 2)
-        ? [0, 180].map(deg => { const r = deg * Math.PI / 180; return { x: mapCenter.x + Math.cos(r) * axialR2, y: mapCenter.y + Math.sin(r) * axialR2 }; })
+        ? [0, 180].map(deg => { const r = deg * Math.PI / 180; return { x: mapCenter.x + Math.cos(r) * spreadR2, y: mapCenter.y + Math.sin(r) * spreadR2 }; })
         : buildPartyFormation('SPREAD', bossDeg);
     let hasWater = !!waterDebuff; let hasThunder = !!thunderDebuff; let hasBomb = !!bombDebuff;
     let isNoEnvBuff = (!hasWater && !hasThunder);
@@ -872,12 +861,12 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
     }
 
     if (isNoEnvBuff) {
-        if (!pointNearSlots(player, stackSlots)) {
+        if (!pointNearSlots(player, stackSlots, 60)) {
             // 正解位置ヒント: 集合（wave1/wave2 で基準が異なる）
             if (waveNum === 1) setCorrectPositionHintForDeath('supportStack', 'STACK');
             else setCorrectPositionHintWave2('STACK');
             deathMessage('supportStack'); return;
-        } else if (pointNearSlots(player, spreadSlots)) {
+        } else if (pointNearSlots(player, spreadSlots, 60)) {
             if (waveNum === 1) setCorrectPositionHintForDeath('supportCrush', 'STACK');
             else setCorrectPositionHintWave2('STACK');
             deathMessage('supportCrush'); return;
@@ -893,11 +882,11 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
         else if (hasThunder) finalGimmickResult = isEnvTruth ? "SPREAD" : "SHARE";
 
         if (finalGimmickResult === "SPREAD") {
-            if (!pointNearSlots(player, spreadSlots)) {
+            if (!pointNearSlots(player, spreadSlots, 60)) {
                 if (waveNum === 1) setCorrectPositionHintForDeath('spreadFail', 'SPREAD');
                 else setCorrectPositionHintWave2('SPREAD');
                 deathMessage('spreadFail');
-            } else if (pointNearSlots(player, stackSlots)) {
+            } else if (pointNearSlots(player, stackSlots, 60)) {
                 if (waveNum === 1) setCorrectPositionHintForDeath('shareCrush', 'SPREAD');
                 else setCorrectPositionHintWave2('SPREAD');
                 deathMessage('supportCrush');
@@ -906,11 +895,11 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
                 explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#ff9f1c', alpha:1 });
             }
         } else if (finalGimmickResult === "SHARE") {
-            if (!pointNearSlots(player, stackSlots)) {
+            if (!pointNearSlots(player, stackSlots, 60)) {
                 if (waveNum === 1) setCorrectPositionHintForDeath('shareFail', 'STACK');
                 else setCorrectPositionHintWave2('STACK');
                 deathMessage('shareFail');
-            } else if (pointNearSlots(player, spreadSlots)) {
+            } else if (pointNearSlots(player, spreadSlots, 60)) {
                 if (waveNum === 1) setCorrectPositionHintForDeath('shareCrush', 'STACK');
                 else setCorrectPositionHintWave2('STACK');
                 deathMessage('shareCrush');
