@@ -381,7 +381,8 @@ const resetButton  = { x: 30, y: 740, width: 120, height: 35 };
 
 // ── 正解位置表示用の状態 ─────────────────────────────────────────────────────
 // type: 'stack_wave1' | 'spread_wave1' | 'stack_wave2' | 'spread_wave2'
-let correctPositionHint = null;
+// 配列で複数同時保持（成功時は両方1秒表示、死亡時は期限なし）
+let correctPositionHints = [];
 
 /**
  * 1回目集合/散開の正解位置を計算する。
@@ -390,35 +391,27 @@ let correctPositionHint = null;
  * 散開: ボス方向から 45°/135°/225°/315° の4箇所
  */
 function buildWave1CorrectPositions(mode) {
-    const markerRadius = 40;
-    const posRadius = bossRadius + markerRadius; // 25 + 40 = 65
-    // wave3BossB が出現していなければフォールバックとして A マーク方向(-90°)を使う
+    // waymarkOffset = mapRadius - 96 = 204
+    const axialR = mapRadius - 96;          // ABCD マーカー中心までの距離
+    const diagR  = axialR;      // 1234マーカーもABCDと同距離(斜め方向に204px)
     const baseAngleDeg = wave3BossB && wave3BossB.angle !== undefined
         ? wave3BossB.angle * 180 / Math.PI
         : -90;
 
     const positions = [];
     if (mode === 'STACK') {
-        // 集合: 0° と 180°
+        // 集合: ボス方向(0°) と 反対(180°) → ABCDライン上のマーカー中心
         [0, 180].forEach(offset => {
             const angleDeg = baseAngleDeg + offset;
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({
-                x: mapCenter.x + Math.cos(angleRad) * posRadius,
-                y: mapCenter.y + Math.sin(angleRad) * posRadius,
-                label: '●'
-            });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * axialR, y: mapCenter.y + Math.sin(angleRad) * axialR, label: '●' });
         });
     } else {
-        // 散開: 45° / 135° / 225° / 315°
-        [45, 135, 225, 315].forEach(offset => {
+        // 散開: ボス方向から±45°/±135° → 1234マーカー中心
+        [-45, 45, 135, -135].forEach(offset => {
             const angleDeg = baseAngleDeg + offset;
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({
-                x: mapCenter.x + Math.cos(angleRad) * posRadius,
-                y: mapCenter.y + Math.sin(angleRad) * posRadius,
-                label: '●'
-            });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * diagR, y: mapCenter.y + Math.sin(angleRad) * diagR, label: '●' });
         });
     }
     return positions;
@@ -432,30 +425,19 @@ function buildWave1CorrectPositions(mode) {
  * ※buildPartyFormation の STACK/SPREAD スロットと対応させる
  */
 function buildWave2CorrectPositions(mode) {
-    const markerRadius = 40;
-    const posRadius = bossRadius + markerRadius; // 25 + 40 = 65
-    // A = 上(12時) = -90°、C = 下(6時) = 90°
-    // B = 右(3時) = 0°、D = 左(9時) = 180°
+    const axialR = mapRadius - 96; // ABCD マーカー中心までの距離
     const positions = [];
     if (mode === 'STACK') {
-        // 集合: 12時(A) と 6時(C)
+        // 集合: A(-90°=12時) と C(90°=6時)
         [-90, 90].forEach(angleDeg => {
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({
-                x: mapCenter.x + Math.cos(angleRad) * posRadius,
-                y: mapCenter.y + Math.sin(angleRad) * posRadius,
-                label: angleDeg === -90 ? 'A' : 'C'
-            });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * axialR, y: mapCenter.y + Math.sin(angleRad) * axialR, label: angleDeg === -90 ? 'A' : 'C' });
         });
     } else {
-        // 散開: 3時(B) と 9時(D)
+        // 散開: B(0°=3時) と D(180°=9時)
         [0, 180].forEach(angleDeg => {
             const angleRad = angleDeg * Math.PI / 180;
-            positions.push({
-                x: mapCenter.x + Math.cos(angleRad) * posRadius,
-                y: mapCenter.y + Math.sin(angleRad) * posRadius,
-                label: angleDeg === 0 ? 'B' : 'D'
-            });
+            positions.push({ x: mapCenter.x + Math.cos(angleRad) * axialR, y: mapCenter.y + Math.sin(angleRad) * axialR, label: angleDeg === 0 ? 'B' : 'D' });
         });
     }
     return positions;
@@ -466,25 +448,31 @@ function buildWave2CorrectPositions(mode) {
  * deathKeys: 正解位置を表示すべき死亡キーの一覧
  */
 function setCorrectPositionHintForDeath(deathKey, mode) {
-    // deathKey に対応する wave と mode を決定
     const wave1Keys = ['spreadFail', 'shareFail', 'shareCrush', 'supportStack', 'supportCrush'];
-    // 2回目の集合/散開は finalPhaseTimeline t=74 で executeEnvironmentCheck が呼ばれる
-    // その呼び出し側で wave 情報を付与して区別する
     if (wave1Keys.includes(deathKey)) {
-        correctPositionHint = {
-            wave: 1,
-            mode: mode,
-            positions: buildWave1CorrectPositions(mode)
-        };
+        correctPositionHints = [{ wave: 1, mode, positions: buildWave1CorrectPositions(mode), expireAt: null }];
     }
 }
 
 function setCorrectPositionHintWave2(mode) {
-    correctPositionHint = {
-        wave: 2,
-        mode: mode,
-        positions: buildWave2CorrectPositions(mode)
-    };
+    correctPositionHints = [{ wave: 2, mode, positions: buildWave2CorrectPositions(mode), expireAt: null }];
+}
+
+// 成功時: 集合・散開両方を1秒表示
+function showBothPositionHintsSuccess(waveNum, bossDeg) {
+    const now = originalDateNow.call(Date);
+    const expireAt = now + 1000;
+    if (waveNum === 1) {
+        correctPositionHints = [
+            { wave: 1, mode: 'STACK',  positions: buildWave1CorrectPositions('STACK'),  expireAt },
+            { wave: 1, mode: 'SPREAD', positions: buildWave1CorrectPositions('SPREAD'), expireAt }
+        ];
+    } else {
+        correctPositionHints = [
+            { wave: 2, mode: 'STACK',  positions: buildWave2CorrectPositions('STACK'),  expireAt },
+            { wave: 2, mode: 'SPREAD', positions: buildWave2CorrectPositions('SPREAD'), expireAt }
+        ];
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -530,7 +518,7 @@ function checkFinalMemorySafety() {
 const mapRadius = 300;
 
 const player = {
-    x: 400, y: 550, radius: 12, speed: 3, color: '#00ffcc',
+    x: 400, y: 550, radius: 12, speed: 0.8, color: '#00ffcc',
     isDead: false, facingX: 0, facingY: -1, facingCardinal: 'N', moveTarget: null
 };
 
@@ -665,35 +653,37 @@ function pointOnRing(angleDeg, radius) {
 
 function offsetPoint(point, dx, dy) { return { x: point.x + dx, y: point.y + dy }; }
 
-function buildPartyFormation(mode) {
-    const ringRadius = mapRadius - 95;
+// baseAngleDeg: wave1はwave3BossB基準の角度(度)、wave2はデフォルト(-90°=12時)
+function buildPartyFormation(mode, baseAngleDeg = -90) {
+    const axialR = mapRadius - 96;
     const supportColor = '#6dd6ff';
     const dpsColor = '#d18bff';
     const stackOffsets = [[-12,-12],[12,-12],[-12,12],[12,12]];
     const pairOffsets = [[-10,0],[10,0]];
 
     if (mode === 'STACK') {
-        const topAnchor = pointOnRing(-90, ringRadius);
-        const bottomAnchor = pointOnRing(90, ringRadius);
+        const topAnchor    = pointOnRing(baseAngleDeg,       axialR);
+        const bottomAnchor = pointOnRing(baseAngleDeg + 180, axialR);
         return [
             ...stackOffsets.map((offset, idx) => ({ id:`stack-top-${idx+1}`, label:`${idx+1}`, color:supportColor, x:offsetPoint(topAnchor,offset[0],offset[1]).x, y:offsetPoint(topAnchor,offset[0],offset[1]).y })),
             ...stackOffsets.map((offset, idx) => ({ id:`stack-bottom-${idx+5}`, label:`${idx+5}`, color:dpsColor, x:offsetPoint(bottomAnchor,offset[0],offset[1]).x, y:offsetPoint(bottomAnchor,offset[0],offset[1]).y }))
         ];
     }
 
-    const upperLeft = pointOnRing(-120, ringRadius);
-    const upperRight = pointOnRing(-60, ringRadius);
-    const lowerLeft = pointOnRing(120, ringRadius);
-    const lowerRight = pointOnRing(60, ringRadius);
+    const diagR  = axialR;      // 1234マーカーもABCDと同距離
+    const ul = pointOnRing(baseAngleDeg - 45,  diagR);
+    const ur = pointOnRing(baseAngleDeg + 45,  diagR);
+    const ll = pointOnRing(baseAngleDeg + 135, diagR);
+    const lr = pointOnRing(baseAngleDeg - 135, diagR);
     return [
-        ...pairOffsets.map((o,i) => ({ id:`sl${i}`, label:`${i+1}`, color:supportColor, x:offsetPoint(upperLeft,o[0],o[1]).x,  y:offsetPoint(upperLeft,o[0],o[1]).y })),
-        ...pairOffsets.map((o,i) => ({ id:`sr${i}`, label:`${i+3}`, color:supportColor, x:offsetPoint(upperRight,o[0],o[1]).x, y:offsetPoint(upperRight,o[0],o[1]).y })),
-        ...pairOffsets.map((o,i) => ({ id:`dl${i}`, label:`${i+5}`, color:dpsColor,     x:offsetPoint(lowerLeft,o[0],o[1]).x,  y:offsetPoint(lowerLeft,o[0],o[1]).y })),
-        ...pairOffsets.map((o,i) => ({ id:`dr${i}`, label:`${i+7}`, color:dpsColor,     x:offsetPoint(lowerRight,o[0],o[1]).x, y:offsetPoint(lowerRight,o[0],o[1]).y }))
+        ...pairOffsets.map((o,i) => ({ id:`sl${i}`, label:`${i+1}`, color:supportColor, x:offsetPoint(ul,o[0],o[1]).x, y:offsetPoint(ul,o[0],o[1]).y })),
+        ...pairOffsets.map((o,i) => ({ id:`sr${i}`, label:`${i+3}`, color:supportColor, x:offsetPoint(ur,o[0],o[1]).x, y:offsetPoint(ur,o[0],o[1]).y })),
+        ...pairOffsets.map((o,i) => ({ id:`dl${i}`, label:`${i+5}`, color:dpsColor,     x:offsetPoint(ll,o[0],o[1]).x, y:offsetPoint(ll,o[0],o[1]).y })),
+        ...pairOffsets.map((o,i) => ({ id:`dr${i}`, label:`${i+7}`, color:dpsColor,     x:offsetPoint(lr,o[0],o[1]).x, y:offsetPoint(lr,o[0],o[1]).y }))
     ];
 }
 
-function pointNearSlots(point, slots, tolerance = 22) {
+function pointNearSlots(point, slots, tolerance = 60) {
     return slots.some(slot => Math.hypot(point.x - slot.x, point.y - slot.y) <= tolerance);
 }
 
@@ -866,9 +856,12 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
     let waterDebuff  = activeDebuffs.find(d => d.type === "WATER"  && d.timeLeft <= 2 && !d.processed);
     let thunderDebuff= activeDebuffs.find(d => d.type === "THUNDER" && d.timeLeft <= 2 && !d.processed);
     let bombDebuff   = activeDebuffs.find(d => d.type === "BOMB"   && d.timeLeft <= 2 && !d.processed);
-    const stackSlots  = buildPartyFormation('STACK');
-    const spreadSlots = buildPartyFormation('SPREAD');
-
+    const bossDeg = (waveNum === 1 && wave3BossB && wave3BossB.x !== 0) ? wave3BossB.angle * 180 / Math.PI : -90;
+    const axialR2 = mapRadius - 96;
+    const stackSlots  = buildPartyFormation('STACK', bossDeg);
+    const spreadSlots = (waveNum === 2)
+        ? [0, 180].map(deg => { const r = deg * Math.PI / 180; return { x: mapCenter.x + Math.cos(r) * axialR2, y: mapCenter.y + Math.sin(r) * axialR2 }; })
+        : buildPartyFormation('SPREAD', bossDeg);
     let hasWater = !!waterDebuff; let hasThunder = !!thunderDebuff; let hasBomb = !!bombDebuff;
     let isNoEnvBuff = (!hasWater && !hasThunder);
 
@@ -889,6 +882,7 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
             else setCorrectPositionHintWave2('STACK');
             deathMessage('supportCrush'); return;
         } else {
+            showBothPositionHintsSuccess(waveNum);
             explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#4ec9b0', alpha:1 });
         }
     } else {
@@ -908,6 +902,7 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
                 else setCorrectPositionHintWave2('SPREAD');
                 deathMessage('supportCrush');
             } else {
+                showBothPositionHintsSuccess(waveNum);
                 explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#ff9f1c', alpha:1 });
             }
         } else if (finalGimmickResult === "SHARE") {
@@ -920,6 +915,7 @@ function executeEnvironmentCheck(targetAbsoluteTime, waveNum) {
                 else setCorrectPositionHintWave2('STACK');
                 deathMessage('shareCrush');
             } else {
+                showBothPositionHintsSuccess(waveNum);
                 explosionVisuals.push({ x:player.x, y:player.y, radius:10, maxRadius:80, color:'#00b4d8', alpha:1 });
             }
         }
@@ -1028,7 +1024,7 @@ function resetGame() {
     finalPhaseTimeline.forEach(evt => evt.triggered = false);
     globalEnvPattern = Math.random() < 0.5 ? "WATER_FIRST" : "THUNDER_FIRST";
     currentWaveTruthStatus = "";
-    correctPositionHint = null;
+    correctPositionHints = [];
     bosses.forEach(b => { b.startTime=null; b.progress=0; b.isCasting=false; b.castCompleteTime=null; b.currentEffect=''; b.castName=''; });
     randomizeGimmick();
     bosses[0].startTime = globalStartTime; bosses[0].isCasting = true;
@@ -1276,96 +1272,107 @@ function drawFinalMemoryAoE() {
  * 死亡後に正解位置マーカーをフィールド上に描画する
  */
 function drawCorrectPositionHint() {
-    if (!correctPositionHint || !isGameOver) return;
-    const { mode, positions, wave } = correctPositionHint;
-    const isStack = mode === 'STACK';
-    // 集合 = 緑系、散開 = オレンジ系
-    const fillColor   = isStack ? 'rgba(78, 201, 176, 0.35)' : 'rgba(247, 127, 0, 0.35)';
-    const strokeColor = isStack ? '#4ec9b0' : '#f77f00';
-    const labelColor  = isStack ? '#4ec9b0' : '#f77f00';
-    const markerRadius = 40;
+    if (correctPositionHints.length === 0) return;
+    const now = originalDateNow.call(Date);
+    // 期限切れを除去
+    correctPositionHints = correctPositionHints.filter(h => h.expireAt === null || now < h.expireAt);
+    // 死亡時のみ表示（expireAt===null）か、ゲーム中でも期限内なら表示
+    const toShow = correctPositionHints.filter(h => h.expireAt === null ? isGameOver : true);
+    if (toShow.length === 0) return;
 
-    ctx.save();
-    // フィールドの円でクリップ
-    ctx.beginPath();
-    ctx.arc(mapCenter.x, mapCenter.y, mapRadius, 0, Math.PI * 2);
-    ctx.clip();
+    toShow.forEach(hint => {
+        const { mode, positions, wave, expireAt } = hint;
+        const isStack = mode === 'STACK';
+        const fillColor   = isStack ? 'rgba(78, 201, 176, 0.35)' : 'rgba(247, 127, 0, 0.35)';
+        const strokeColor = isStack ? '#4ec9b0' : '#f77f00';
+        const labelColor  = isStack ? '#4ec9b0' : '#f77f00';
+        const markerRadius = 60;
+        // 成功時はフェードアウト
+        const alpha = expireAt !== null ? Math.max(0, (expireAt - now) / 1000) : 1;
 
-    positions.forEach(pos => {
-        // 塗りつぶし円
+        ctx.save();
+        ctx.globalAlpha = alpha;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, markerRadius, 0, Math.PI * 2);
-        ctx.fillStyle = fillColor;
-        ctx.fill();
+        ctx.arc(mapCenter.x, mapCenter.y, mapRadius, 0, Math.PI * 2);
+        ctx.clip();
 
-        // 枠線（点滅させない: 常時表示）
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, markerRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        // 外側の大きい点線円
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, markerRadius + 8, 0, Math.PI * 2);
-        ctx.setLineDash([5, 5]);
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 1.5;
-        ctx.globalAlpha = 0.6;
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 1;
-    });
-
-    // wave1 の場合、基準ボスから正解位置へ線を引いて分かりやすくする
-    if (wave === 1 && wave3BossB && wave3BossB.x !== 0) {
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 6]);
-        ctx.globalAlpha = 0.4;
         positions.forEach(pos => {
             ctx.beginPath();
-            ctx.moveTo(wave3BossB.x, wave3BossB.y);
-            ctx.lineTo(pos.x, pos.y);
+            ctx.arc(pos.x, pos.y, markerRadius, 0, Math.PI * 2);
+            ctx.fillStyle = fillColor;
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, markerRadius, 0, Math.PI * 2);
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = 2.5;
             ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, markerRadius + 8, 0, Math.PI * 2);
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = 1.5;
+            ctx.globalAlpha = alpha * 0.6;
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.globalAlpha = alpha;
         });
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 1;
-    }
 
-    ctx.restore();
-
-    // ラベルテキスト（クリップ外で描画）
-    ctx.save();
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    positions.forEach(pos => {
-        // ウェイマーク名がある場合は表示（wave2 の A/B/C/D）
-        if (pos.label && pos.label !== '●') {
-            ctx.fillStyle = '#000';
-            ctx.font = 'bold 13px sans-serif';
-            ctx.fillText(pos.label, pos.x + 0.5, pos.y + 1);
-            ctx.fillStyle = labelColor;
-            ctx.fillText(pos.label, pos.x, pos.y);
+        if (wave === 1 && wave3BossB && wave3BossB.x !== 0) {
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 6]);
+            ctx.globalAlpha = alpha * 0.4;
+            positions.forEach(pos => {
+                ctx.beginPath();
+                ctx.moveTo(wave3BossB.x, wave3BossB.y);
+                ctx.lineTo(pos.x, pos.y);
+                ctx.stroke();
+            });
+            ctx.setLineDash([]);
+            ctx.globalAlpha = alpha;
         }
-    });
-    ctx.restore();
 
-    // 凡例テキスト（右下）
-    ctx.save();
-    const legendX = mapCenter.x + mapRadius - 10;
-    const legendY = mapCenter.y + mapRadius - 15;
-    const legendText = t('ui.correctPos') + ': ' + (isStack ? t('action.share') : t('action.spread'));
-    ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'right';
-    ctx.strokeStyle = '#000';
-    ctx.lineWidth = 3;
-    ctx.strokeText(legendText, legendX, legendY);
-    ctx.fillStyle = strokeColor;
-    ctx.fillText(legendText, legendX, legendY);
-    ctx.restore();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        positions.forEach(pos => {
+            if (pos.label && pos.label !== '●') {
+                ctx.fillStyle = '#000';
+                ctx.font = 'bold 13px sans-serif';
+                ctx.fillText(pos.label, pos.x + 0.5, pos.y + 1);
+                ctx.fillStyle = labelColor;
+                ctx.fillText(pos.label, pos.x, pos.y);
+            }
+        });
+        ctx.restore();
+    });
+
+    // 凡例（死亡時のみ）
+    if (isGameOver) {
+        const deathHint = correctPositionHints.find(h => h.expireAt === null);
+        if (deathHint) {
+            const isStack = deathHint.mode === 'STACK';
+            const strokeColor = isStack ? '#4ec9b0' : '#f77f00';
+            ctx.save();
+            const legendX = mapCenter.x + mapRadius - 10;
+            const legendY = mapCenter.y + mapRadius - 15;
+            const legendText = t('ui.correctPos') + ': ' + (isStack ? t('action.share') : t('action.spread'));
+            ctx.font = 'bold 12px sans-serif';
+            ctx.textAlign = 'right';
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 3;
+            ctx.strokeText(legendText, legendX, legendY);
+            ctx.fillStyle = strokeColor;
+            ctx.fillText(legendText, legendX, legendY);
+            ctx.restore();
+        }
+    }
 }
+
 
 function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1381,19 +1388,32 @@ function draw() {
     ctx.strokeStyle = '#555'; ctx.lineWidth = 5; ctx.stroke();
     ctx.fillStyle = '#1a1a1a'; ctx.fill();
 
-    const waymarkRadius = 18; const waymarkOffset = mapRadius - 35;
+    const waymarkRadius = 18; const waymarkOffset = mapRadius - 96;
+    // 斜め45度の数字マーカー用オフセット（ABCDと同じ距離）
+    const diagOffset = waymarkOffset / Math.SQRT2;  // 斜め方向に同距離(waymarkOffset)→x,y成分
     const waymarks = [
-        { x: mapCenter.x, y: mapCenter.y - waymarkOffset, text: 'A', color: '#ff3333' },
-        { x: mapCenter.x + waymarkOffset, y: mapCenter.y, text: 'B', color: '#ffd700' },
-        { x: mapCenter.x, y: mapCenter.y + waymarkOffset, text: 'C', color: '#4cc9f0' },
-        { x: mapCenter.x - waymarkOffset, y: mapCenter.y, text: 'D', color: '#bf55ec' }
+        { x: mapCenter.x,             y: mapCenter.y - waymarkOffset, text: 'A', color: '#ff3333',  shape: 'square' },
+        { x: mapCenter.x + waymarkOffset, y: mapCenter.y,             text: 'B', color: '#ffd700',  shape: 'square' },
+        { x: mapCenter.x,             y: mapCenter.y + waymarkOffset, text: 'C', color: '#4cc9f0',  shape: 'square' },
+        { x: mapCenter.x - waymarkOffset, y: mapCenter.y,             text: 'D', color: '#bf55ec',  shape: 'square' },
+        // 数字マーカー: 1=北西(A色), 2=北東(B色), 3=南東(C色), 4=南西(D色)
+        { x: mapCenter.x - diagOffset, y: mapCenter.y - diagOffset, text: '1', color: '#ff3333', shape: 'circle' },
+        { x: mapCenter.x + diagOffset, y: mapCenter.y - diagOffset, text: '2', color: '#ffd700', shape: 'circle' },
+        { x: mapCenter.x + diagOffset, y: mapCenter.y + diagOffset, text: '3', color: '#4cc9f0', shape: 'circle' },
+        { x: mapCenter.x - diagOffset, y: mapCenter.y + diagOffset, text: '4', color: '#bf55ec', shape: 'circle' },
     ];
     ctx.save();
     waymarks.forEach(wm => {
-        ctx.fillStyle = 'rgba(0,0,0,0.4)';
-        ctx.fillRect(wm.x - waymarkRadius, wm.y - waymarkRadius, waymarkRadius * 2, waymarkRadius * 2);
-        ctx.strokeStyle = wm.color; ctx.lineWidth = 2;
-        ctx.strokeRect(wm.x - waymarkRadius, wm.y - waymarkRadius, waymarkRadius * 2, waymarkRadius * 2);
+        if (wm.shape === 'square') {
+            ctx.fillStyle = 'rgba(0,0,0,0.4)';
+            ctx.fillRect(wm.x - waymarkRadius, wm.y - waymarkRadius, waymarkRadius * 2, waymarkRadius * 2);
+            ctx.strokeStyle = wm.color; ctx.lineWidth = 2;
+            ctx.strokeRect(wm.x - waymarkRadius, wm.y - waymarkRadius, waymarkRadius * 2, waymarkRadius * 2);
+        } else {
+            ctx.beginPath(); ctx.arc(wm.x, wm.y, waymarkRadius, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fill();
+            ctx.strokeStyle = wm.color; ctx.lineWidth = 2; ctx.stroke();
+        }
         ctx.fillStyle = wm.color; ctx.font = 'bold 22px sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(wm.text, wm.x, wm.y + 2);
